@@ -132,6 +132,82 @@ class FailsafeTests(unittest.TestCase):
                                                      'word 3.\nword 4.\n', 'word 5.\n'])
         validate(t, units, cuts, 9)
 
+    def test_partition_merges_short_tail_when_previous_unit_has_room(self):
+        t = self.transcript([Cue(0, 100, 'intro'), Cue(100, 190, 'main'),
+                             Cue(190, 215, 'sponsor'), Cue(215, 220, 'bye')])
+        segments = cue_segments(t)
+        verdicts = [BoundaryVerdict(f'B{i}', segments[i - 1], segments[i], 'ok',
+                                    cut=True, cue_index=i) for i in (2, 3)]
+        units, cuts = partition(t, verdicts, 360, min_snu_seconds=12)
+        self.assertEqual([round(u['end'] - u['start']) for u in units], [190, 30])
+        self.assertEqual([u['text'] for u in units], ['intro\nmain\n', 'sponsor\nbye\n'])
+        self.assertEqual(units[-1]['quality_status'], 'short_tail_merged')
+        from jevclip.preview import _QUALITY_LABELS, _QUALITY_MEANING
+        self.assertEqual(_QUALITY_LABELS['short_tail_merged'], 'Kurzes Ende zusammengeführt')
+        self.assertIn('kein Qualitätsurteil', _QUALITY_MEANING['short_tail_merged'])
+        self.assertEqual([c['position'] for c in cuts], [[2, 0]])
+        validate(t, units, cuts, 360)
+
+    def test_partition_keeps_short_tail_when_merging_would_exceed_hard_cap(self):
+        t = self.transcript([Cue(0, 15, 'intro'), Cue(15, 28, 'main'),
+                             Cue(28, 55, 'middle'), Cue(55, 60, 'bye')])
+        segments = cue_segments(t)
+        verdicts = [BoundaryVerdict(f'B{i}', segments[i - 1], segments[i], 'ok',
+                                    cut=True, cue_index=i) for i in (2, 3)]
+        units, cuts = partition(t, verdicts, 30, min_snu_seconds=12)
+        self.assertEqual([round(u['end'] - u['start']) for u in units], [28, 27, 5])
+        self.assertEqual(len(cuts), 2)
+        validate(t, units, cuts, 30)
+
+    def test_partition_process_publishes_no_short_tail_when_merge_is_safe(self):
+        with tempfile.TemporaryDirectory() as d, Store(':memory:') as store:
+            source = Path(d) / 'tail.json'
+            source.write_text(json.dumps([
+                {'start': 0, 'end': 100, 'text': 'intro'},
+                {'start': 100, 'end': 190, 'text': 'main'},
+                {'start': 190, 'end': 215, 'text': 'sponsor'},
+                {'start': 215, 'end': 220, 'text': 'bye'},
+            ]))
+            def directed(_store, _client, transcript, **_kwargs):
+                cues = cue_segments(transcript)
+                verdicts = []
+                for i in (2, 3):
+                    verdict = BoundaryVerdict(f'B{i}', cues[i - 1], cues[i], 'ok',
+                                              cut=True, cue_index=i, good_boundary=.8)
+                    verdict.relation = 'strong_boundary'
+                    verdict.relation_confidence = .9
+                    verdict.before_complete = .9
+                    verdict.after_starts_new_unit = .9
+                    verdicts.append(verdict)
+                return verdicts
+            client = mock.Mock(usage={'requests': 0, 'input_tokens': 0, 'usd': 0.0})
+            with mock.patch.object(snu, 'judge_boundaries', side_effect=directed):
+                result = snu.process(store, client, None, str(source), d, classify=False,
+                                     ensure_partition=True, max_snu_seconds=360,
+                                     min_snu_seconds=12)
+            data = json.loads((Path(result['folder']) / 'snus.json').read_text())
+            self.assertEqual(data['partition']['short_tails'], 0)
+            self.assertEqual(len(data['snus']), 2)
+            self.assertEqual([x['end'] for x in data['snus']], [190, 220])
+            self.assertEqual([(v['cut'], v['applied_cut']) for v in data['boundary_scores']],
+                             [(True, True), (True, False)])
+            self.assertEqual(data['boundary_scores'][-1]['suppression_reason'], 'short_tail_merge')
+            self.assertEqual(data['partition']['short_tail_merges'], 1)
+            self.assertTrue(data['snus'][-1]['short_tail_merged'])
+            self.assertNotEqual(data['snus'][-1]['quality_status'], 'semantic')
+            self.assertEqual(data['partition']['affected_units'], 2)
+            self.assertEqual(data['partition']['affected_duration_share'], 1.0)
+
+    def test_partition_keeps_semantic_cut_when_script_timing_is_inferred(self):
+        t = self.transcript([Cue(0, 20, 'main'), Cue(20, 25, 'bye')])
+        t.timed = False
+        segments = cue_segments(t)
+        verdict = BoundaryVerdict('B1', segments[0], segments[1], 'ok',
+                                  cut=True, cue_index=1)
+        units, cuts = partition(t, [verdict], 30, min_snu_seconds=12)
+        self.assertEqual(len(units), 2)
+        self.assertEqual(len(cuts), 1)
+
     def test_accepted_cut_evidence_wins_over_prior_rejection_at_same_position(self):
         t = self.transcript([Cue(0, 2, 'first'), Cue(2, 4, 'second')])
         cues = cue_segments(t)

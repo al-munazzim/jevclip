@@ -60,7 +60,7 @@ def _pieces(cues, maximum, margin):
     return pieces
 
 
-def partition(transcript, verdicts, maximum, margin=.15, timing_basis='source_cue'):
+def partition(transcript, verdicts, maximum, margin=.15, timing_basis='source_cue', min_snu_seconds=0):
     if not math.isfinite(maximum) or maximum <= 0 or not math.isfinite(margin) or not 0 <= margin < 1:
         raise ValueError('invalid cap or timing margin')
     cues = transcript.cues
@@ -146,6 +146,18 @@ def partition(transcript, verdicts, maximum, margin=.15, timing_basis='source_cu
             lo = pos
         if lo < len(pieces) and pieces[lo][1] == 0 and pieces[lo][0] in accepted:
             cuts.append(make_cut(lo, 'accepted_semantic'))
+    merged_tail = False
+    if (transcript.timed and len(units) > 1 and min_snu_seconds > 0
+            and units[-1]['end'] - units[-1]['start'] < min_snu_seconds
+            and units[-1]['end'] - units[-2]['start'] <= maximum):
+        previous_start = tuple(units[-2]['source_start'])
+        start_piece = next(i for i, piece in enumerate(pieces)
+                           if (piece[0], piece[1]) == previous_start)
+        units.pop()
+        units.pop()
+        cuts.pop()
+        emit(start_piece, len(pieces))
+        merged_tail = True
     inspected = {v.cue_index for v in verdicts if v.cue_index is not None}
     for unit in units:
         first, last = unit['source_start'][0], unit['source_stop'][0]
@@ -155,6 +167,10 @@ def partition(transcript, verdicts, maximum, margin=.15, timing_basis='source_cu
                      for v in verdicts)
         if unit['quality_status'] == 'semantic' and (gap or failed):
             unit['quality_status'] = 'unresolved_search'
+    if merged_tail:
+        units[-1]['short_tail_merged'] = True
+        if units[-1]['quality_status'] == 'semantic':
+            units[-1]['quality_status'] = 'short_tail_merged'
     validate(transcript, units, cuts, maximum)
     return units, cuts
 
@@ -236,9 +252,10 @@ def process_partition(store, client, video, subs, out_dir, title, target, reuse,
                                     search_budget=search_budget, threshold=threshold,
                                     min_confidence=min_confidence, require_complete=require_complete,
                                     soft_threshold=soft_threshold, min_snu_seconds=min_snu_seconds)
-    # The hard cap wins over soft short-tail avoidance: only preserve cuts that
-    # were accepted by the directed search, with no forced provenance.
-    units, cuts = partition(transcript, verdicts, maximum, margin, basis)
+    # The hard cap wins: preserve directed cuts unless a short tail can be
+    # merged into its predecessor without exceeding the output-timestamp cap.
+    units, cuts = partition(transcript, verdicts, maximum, margin, basis,
+                            min_snu_seconds=min_snu_seconds)
     if classify:
         objects = []
         cue_offsets = snu.cue_segments(transcript)
@@ -252,6 +269,14 @@ def process_partition(store, client, video, subs, out_dir, title, target, reuse,
                         standalone=obj.standalone, classification_status='failed' if obj.error_code else 'ok',
                         classification_error=obj.error_code)
     spent = {k: client.usage[k] - before[k] for k in before}
+    applied_positions = {tuple(c['position']) for c in cuts}
+    scores = []
+    for verdict in verdicts:
+        record = snu.boundary_record(verdict)
+        record['applied_cut'] = bool(verdict.cut and (verdict.cue_index, 0) in applied_positions)
+        if verdict.cut and not record['applied_cut']:
+            record['suppression_reason'] = 'short_tail_merge'
+        scores.append(record)
     degraded = sum(c['provenance'] != 'accepted_semantic' for c in cuts)
     affected = [u for u in units if u['quality_status'] != 'semantic']
     total_duration = sum(u['end'] - u['start'] for u in units)
@@ -275,10 +300,11 @@ def process_partition(store, client, video, subs, out_dir, title, target, reuse,
                           'affected_duration_share': (sum(u['end'] - u['start'] for u in affected) /
                                                       total_duration if total_duration else 0),
                           'short_tails': sum(u['end'] - u['start'] < min_snu_seconds for u in units[1:]),
+                          'short_tail_merges': sum(bool(u.get('short_tail_merged')) for u in units),
                           'search_errors': [v.error_code for v in verdicts if v.error_code],
                           'unresolved_reasons': [reason for v in verdicts for reason in v.reasons
                                                  if 'unresolved' in reason]},
-            'boundary_scores': [snu.boundary_record(v) for v in verdicts],
+            'boundary_scores': scores,
             'cuts': cuts, 'snus': units, 'usage': spent}
     encoded = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
     validate(transcript, json.loads(encoded)['snus'], json.loads(encoded)['cuts'], maximum)

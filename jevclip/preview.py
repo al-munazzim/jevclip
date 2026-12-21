@@ -34,12 +34,14 @@ _QUALITY_LABELS = {
     'semantic': 'Semantisch gestützt',
     'degraded': 'Fallback beteiligt',
     'unresolved_search': 'Suche unklar',
+    'short_tail_merged': 'Kurzes Ende zusammengeführt',
 }
 
 _QUALITY_MEANING = {
     'semantic': 'Keine Fallback-Schnitte in dieser SNU; das sagt nichts über den Inhalt aus.',
     'degraded': 'Mindestens ein mechanischer Fallback-Schnitt berührt diese SNU; sie kann trotzdem gut sein.',
     'unresolved_search': 'Die Suche ist für diese SNU unvollständig; kein Qualitätsurteil über den Inhalt.',
+    'short_tail_merged': 'Ein zu kurzer Schlussclip wurde mit dem vorherigen Clip zusammengeführt; kein Qualitätsurteil über den Inhalt.',
 }
 
 _SNU_FIELD_LABELS = {
