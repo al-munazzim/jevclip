@@ -80,10 +80,17 @@ def generate(request, live, limit):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    configure(parser)
+    return run(parser.parse_args(argv))
+
+
+def configure(parser):
     parser.add_argument('request', type=Path)
     parser.add_argument('--live', action='store_true', help='send transcript to Jev (billable)')
     parser.add_argument('--max-requests', type=int)
-    args = parser.parse_args(argv)
+
+
+def run(args):
     try:
         raw = args.request.read_text(encoding='utf-8')
         request = json.loads(raw, object_pairs_hook=word_plan._unique)

@@ -63,6 +63,8 @@ jobs:
           chmod +x "release/$asset"
           "release/$asset" --help
           "release/$asset" snu --help
+          "release/$asset" word-plan --help
+          "release/$asset" word-auto --help
           (cd release && shasum -a 256 "$asset" > "$asset.sha256")
 
       - name: Write release metadata

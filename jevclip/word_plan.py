@@ -114,8 +114,12 @@ def plan(request):
 def main():
     if len(sys.argv) != 2:
         sys.exit('usage: python -m jevclip.word_plan REQUEST')
+    return run(sys.argv[1])
+
+
+def run(path):
     try:
-        raw = Path(sys.argv[1]).read_text(encoding='utf-8')
+        raw = Path(path).read_text(encoding='utf-8')
         result = plan(json.loads(raw, object_pairs_hook=_unique))
         output = json.dumps(result, allow_nan=False)
     except (OSError, ValueError, OverflowError, RecursionError) as exc:

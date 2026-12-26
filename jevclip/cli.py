@@ -93,7 +93,16 @@ def main(argv=None):
     p.add_argument("--max-error", type=float, default=0.1,
                    help="highest acceptable share of kept segments a human would drop")
 
+    from . import word_auto, word_plan
+    replay = sub.add_parser('word-plan', help='inspect or replay a timed SNU request offline')
+    replay.add_argument('request')
+    word_auto.configure(sub.add_parser('word-auto', allow_abbrev=False,
+                                       help='size or explicitly score a timed SNU request'))
     args = ap.parse_args(argv)
+    if args.cmd == 'word-plan':
+        return word_plan.run(args.request)
+    if args.cmd == 'word-auto':
+        return word_auto.run(args)
     with Store(args.db) as store:
         if args.cmd == "export":
             n = labels.export(store, args.path)
