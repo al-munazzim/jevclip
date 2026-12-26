@@ -1,4 +1,32 @@
-# Offline word plan
+# Word plan
+
+## Automatic scoring (optional)
+
+Save the unscored example below as `request.json`. From the checkout:
+
+```sh
+python -m jevclip.word_auto request.json  # offline: digest and request count (4 here)
+# Only with authorization to send transcript text and incur charges;
+# set TYPESAFE_API_KEY in the environment first.
+python -m jevclip.word_auto request.json --live --max-requests 4 > result.json &&
+  jq '.scores' result.json > evidence.json &&
+  jq '.plan' result.json > word-plan.json
+```
+
+Use a fresh output location. The live command prints one JSON bundle only on
+success, including requested model and usage. `scores` is exactly the evidence
+object for step 2; `plan` is the same result as offline selection with that
+evidence. Keep the original request for replay. No transcript is included in
+the bundle. Never rebind evidence to a different source.
+
+The cap counts HTTP attempts, not dollars. The whole job must fit before any
+send. One sequential request per viable edge uses the SNU standalone judge;
+one per distinct internal start averages syntax and thought scores for the
+German ASR join (up to 60 words either side). States over 32 KiB UTF-8 fail
+preflight. No retries or fallback. Invalid answers or transport failures stop
+with nonzero status and no partial bundle; earlier calls may still be billed.
+
+## Offline word plan
 
 Run `python -m jevclip.word_plan request.json` with a UTF-8 file. This is a
 standalone experiment; it does not fetch scores or change other commands.

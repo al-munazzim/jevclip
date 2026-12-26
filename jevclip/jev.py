@@ -42,11 +42,13 @@ def request_hash(payload):
 
 
 class JevClient:
-    def __init__(self, api_key=None, model=MODEL, timeout=TIMEOUT, transport=None, workers=WORKERS):
+    def __init__(self, api_key=None, model=MODEL, timeout=TIMEOUT, transport=None, workers=WORKERS,
+                 *, retry=True):
         self.api_key = api_key or os.environ.get("TYPESAFE_API_KEY", "")
         self.model = model
         self.timeout = timeout
         self.workers = workers
+        self.retry = retry
         self.transport = transport or self._post
         self.usage = {"requests": 0, "input_tokens": 0, "usd": 0.0}
         self._lock = threading.Lock()
@@ -87,7 +89,7 @@ class JevClient:
             raise JudgeError("no_api_key")
         body = json.dumps(payload).encode("utf-8")
         headers = {"Authorization": "Bearer %s" % api_key, "Content-Type": "application/json"}
-        for attempt in (0, 1):
+        for attempt in ((0, 1) if self.retry else (1,)):
             try:
                 status, data = self._send(body, headers, timeout)
             except JudgeError as exc:
